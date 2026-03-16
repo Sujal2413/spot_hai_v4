@@ -11,14 +11,15 @@ import {
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
-import { AppView } from '../../lib/types';
+import { AppView, Booking } from '../../lib/types';
 import { bookings } from '../../lib/mockData';
 interface QRCodePageProps {
   navigate: (view: AppView) => void;
   bookingId: string;
+  booking?: Booking;
 }
-export function QRCodePage({ navigate, bookingId }: QRCodePageProps) {
-  const booking = bookings.find((b) => b.id === bookingId) || bookings[0];
+export function QRCodePage({ navigate, bookingId, booking }: QRCodePageProps) {
+  const activeBooking = booking || bookings.find((b) => b.id === bookingId) || bookings[0];
   const generateQRPattern = () => {
     const pattern = [];
     for (let i = 0; i < 100; i++) {
@@ -96,7 +97,7 @@ export function QRCodePage({ navigate, bookingId }: QRCodePageProps) {
           </motion.div>
 
           <h1 className="text-2xl font-bold text-white mb-1 font-heading">
-            {booking.userName}
+            {activeBooking.userName}
           </h1>
           <Badge
             variant="warning"
@@ -110,14 +111,14 @@ export function QRCodePage({ navigate, bookingId }: QRCodePageProps) {
               <p className="text-xs text-[#94A3B8] mb-1 flex items-center">
                 <CarIcon className="w-3 h-3 mr-1" /> Vehicle
               </p>
-              <p className="font-bold text-white">{booking.vehicleNumber}</p>
+              <p className="font-bold text-white">{activeBooking.vehicleNumber}</p>
             </div>
             <div className="text-right">
               <p className="text-xs text-[#94A3B8] mb-1 flex items-center justify-end">
                 <ClockIcon className="w-3 h-3 mr-1" /> Valid Until
               </p>
               <p className="font-bold text-white">
-                {new Date(booking.endTime).toLocaleTimeString([], {
+                {new Date(activeBooking.endTime).toLocaleTimeString([], {
                   hour: '2-digit',
                   minute: '2-digit'
                 })}
@@ -174,7 +175,7 @@ export function QRCodePage({ navigate, bookingId }: QRCodePageProps) {
               </span>
               <div className="flex items-center">
                 <span className="font-mono font-bold text-gray-900 tracking-wider mr-2">
-                  {booking.id}
+                  {activeBooking.id}
                 </span>
                 <button className="text-gray-400 hover:text-gray-900 transition-colors">
                   <CopyIcon className="w-4 h-4" />
@@ -186,11 +187,11 @@ export function QRCodePage({ navigate, bookingId }: QRCodePageProps) {
           <div className="p-6 bg-[#1A0232] border-t border-white/10">
             <div className="mb-6">
               <h2 className="text-xl font-bold text-white mb-1 font-heading">
-                {booking.locationName}
+                {activeBooking.locationName}
               </h2>
               <p className="text-sm text-[#94A3B8] flex items-center">
                 <MapPinIcon className="w-4 h-4 mr-1 shrink-0" />
-                <span className="truncate">{booking.locationAddress}</span>
+                <span className="truncate">{activeBooking.locationAddress}</span>
               </p>
             </div>
 
@@ -198,14 +199,14 @@ export function QRCodePage({ navigate, bookingId }: QRCodePageProps) {
               <div className="bg-white/5 p-3 rounded-lg border border-white/10">
                 <p className="text-xs text-[#94A3B8] mb-1">Assigned Slot</p>
                 <p className="text-xl font-bold text-[#FFC92C]">
-                  {booking.slotLabel}
+                  {activeBooking.slotLabel}
                 </p>
-                <p className="text-xs text-[#94A3B8]">Floor {booking.floor}</p>
+                <p className="text-xs text-[#94A3B8]">Floor {activeBooking.floor}</p>
               </div>
               <div className="bg-white/5 p-3 rounded-lg border border-white/10 flex flex-col justify-center">
                 <p className="text-xs text-[#94A3B8] mb-1">Duration</p>
                 <p className="text-lg font-bold text-white">
-                  {booking.duration}
+                  {activeBooking.duration}
                 </p>
               </div>
             </div>

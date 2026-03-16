@@ -115,16 +115,16 @@ export function generateParkingSlots(locationId: string): ParkingSlot[] {
     for (let row = 0; row < rows; row++) {
       for (let col = 0; col < cols; col++) {
         if (slotIndex >= location.totalSlots) break;
-        const isOccupied =
-        Math.random() > location.availableSlots / location.totalSlots;
+        const isAvailable = slotIndex < location.availableSlots;
         const types: ParkingSlot['type'][] = [
-        'regular',
-        'regular',
-        'regular',
-        'regular',
-        'handicap',
-        'ev',
-        'compact'];
+          'regular',
+          'regular',
+          'regular',
+          'regular',
+          'handicap',
+          'ev',
+          'compact'
+        ];
 
         slots.push({
           id: `${locationId}-F${floor}-${row}-${col}`,
@@ -132,8 +132,8 @@ export function generateParkingSlots(locationId: string): ParkingSlot[] {
           floor,
           row,
           col,
-          status: isOccupied ? 'occupied' : 'available',
-          type: types[Math.floor(Math.random() * types.length)]
+          status: isAvailable ? 'available' : 'occupied',
+          type: types[slotIndex % types.length]
         });
         slotIndex++;
       }

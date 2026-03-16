@@ -15,6 +15,10 @@ import { Badge } from '../../components/ui/Badge';
 import { Card } from '../../components/ui/Card';
 import { AppView, ParkingSlot } from '../../lib/types';
 import { parkingLocations, generateParkingSlots } from '../../lib/mockData';
+import {
+  buildSeededParkingSlots,
+  findSeededLotByIdOrSlug
+} from '../../lib/seededRouteData';
 interface ParkingDetailPageProps {
   navigate: (view: AppView) => void;
   locationId: string;
@@ -25,14 +29,21 @@ export function ParkingDetailPage({
   locationId,
   onSelectSlot
 }: ParkingDetailPageProps) {
+  const seededLocation = findSeededLotByIdOrSlug(locationId);
   const location =
-  parkingLocations.find((l) => l.id === locationId) || parkingLocations[0];
+    seededLocation ||
+    parkingLocations.find((l) => l.id === locationId) ||
+    parkingLocations[0];
   const [slots, setSlots] = useState<ParkingSlot[]>([]);
   const [selectedFloor, setSelectedFloor] = useState(1);
   const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
   useEffect(() => {
-    setSlots(generateParkingSlots(location.id));
-  }, [location.id]);
+    setSlots(
+      seededLocation
+        ? buildSeededParkingSlots(seededLocation.id)
+        : generateParkingSlots(location.id)
+    );
+  }, [location.id, seededLocation]);
   const floorSlots = slots.filter((s) => s.floor === selectedFloor);
   const handleContinue = () => {
     if (selectedSlotId) {

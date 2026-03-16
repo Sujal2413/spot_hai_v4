@@ -1,10 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Toaster } from 'sonner';
-import { AppView } from './lib/types';
+import { AppView, Booking } from './lib/types';
+import { buildPathForView, navigateToPath, resolveRoute } from './lib/navigation';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/user/LoginPage';
 import { SignupPage } from './pages/user/SignupPage';
-import { SearchPage } from './pages/user/SearchPage';
+import { DriverDashboardPage } from './pages/user/DriverDashboardPage';
+import { FindParkingPage } from './pages/user/FindParkingPage';
+import { SearchResultsPage } from './pages/user/SearchResultsPage';
 import { ParkingDetailPage } from './pages/user/ParkingDetailPage';
 import { BookingConfirmPage } from './pages/user/BookingConfirmPage';
 import { QRCodePage } from './pages/user/QRCodePage';
@@ -13,174 +16,298 @@ import { ProfilePage } from './pages/user/ProfilePage';
 import { OperatorRegisterPage } from './pages/operator/OperatorRegisterPage';
 import { ParkingSetupPage } from './pages/operator/ParkingSetupPage';
 import { LayoutBuilderPage } from './pages/operator/LayoutBuilderPage';
-import { OperatorDashboardPage } from './pages/operator/OperatorDashboardPage';
+import { OperatorHomeDashboardPage } from './pages/operator/OperatorHomeDashboardPage';
+import { OperatorLotsPage } from './pages/operator/OperatorLotsPage';
+import { OperatorPricingPage } from './pages/operator/OperatorPricingPage';
+import { OperatorReportsPage } from './pages/operator/OperatorReportsPage';
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
+import { AdminServicesPage } from './pages/admin/AdminServicesPage';
+import { AdminOperatorsPage } from './pages/admin/AdminOperatorsPage';
+import { AdminAnalyticsPage } from './pages/admin/AdminAnalyticsPage';
+import { PageErrorBoundary } from './components/PageErrorBoundary';
+import { NotFoundPage } from './pages/NotFoundPage';
+import { ServerErrorPage } from './pages/ServerErrorPage';
 import { ForbiddenPage } from './pages/ForbiddenPage';
+
+type UserRole = 'user' | 'operator' | 'admin';
+
 export function App() {
   const [currentView, setCurrentView] = useState<AppView>('landing');
-  const [selectedLocationId, setSelectedLocationId] = useState<string>('');
-  const [selectedSlotId, setSelectedSlotId] = useState<string>('');
+  const [selectedLocationId, setSelectedLocationId] = useState<string>('vertex-bkc');
+  const [selectedSlotId, setSelectedSlotId] = useState<string>('vertex-bkc-F1-0-0');
   const [selectedBookingId, setSelectedBookingId] = useState<string>('');
-  // Auth state
-  const [isAuthenticated, setIsAuthenticated] = useState(true); // Default true for demo
-  const [userRole, setUserRole] = useState<'user' | 'operator' | 'admin'>(
-    'user'
-  ); // Default user for demo
+  const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
+  const [isAuthenticated, setIsAuthenticated] = useState(true);
+  const [userRole, setUserRole] = useState<UserRole>('user');
   const [isHydrating, setIsHydrating] = useState(true);
-  // Simulate session hydration
+
+  const selectedLocationIdRef = useRef(selectedLocationId);
+  const selectedBookingIdRef = useRef(selectedBookingId);
+
+  const updateSelectedLocationId = (locationId: string) => {
+    selectedLocationIdRef.current = locationId;
+    setSelectedLocationId(locationId);
+  };
+
+  const updateSelectedBookingId = (bookingId: string) => {
+    selectedBookingIdRef.current = bookingId;
+    setSelectedBookingId(bookingId);
+  };
+
   useEffect(() => {
-    const timer = setTimeout(() => {
+    const timer = window.setTimeout(() => {
       setIsHydrating(false);
-    }, 800);
-    return () => clearTimeout(timer);
+    }, 250);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
   }, []);
-  // Auth Guard HOC logic
+
+  useEffect(() => {
+    const syncRoute = () => {
+      const route = resolveRoute(window.location.pathname, window.location.search);
+
+      if (route.locationId) {
+        updateSelectedLocationId(route.locationId);
+      }
+
+      if (route.bookingId) {
+        updateSelectedBookingId(route.bookingId);
+      }
+
+      // Keep protected demo routes reachable until cookie auth lands.
+      if (route.requestedRole) {
+        setIsAuthenticated(true);
+        setUserRole(route.requestedRole);
+      }
+
+      setCurrentView(route.view);
+    };
+
+    syncRoute();
+    window.addEventListener('popstate', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+    };
+  }, []);
+
+  const isPublicView = (view: AppView) =>
+    view === 'landing' ||
+    view === 'user-login' ||
+    view === 'user-signup' ||
+    view === 'user-search' ||
+    view === 'user-search-results' ||
+    view === 'user-parking-detail' ||
+    view === 'user-booking-confirm' ||
+    view === 'user-qr-code' ||
+    view === 'operator-register';
+
   const checkAccess = (view: AppView) => {
-    if (
-    !isAuthenticated &&
-    view !== 'landing' &&
-    view !== 'user-login' &&
-    view !== 'user-signup' &&
-    view !== 'operator-register')
-    {
+    if (!isAuthenticated && !isPublicView(view)) {
       return false;
     }
-    if (view.startsWith('admin-') && userRole !== 'admin') return false;
-    if (
-    view.startsWith('operator-') &&
-    view !== 'operator-register' &&
-    userRole !== 'operator' &&
-    userRole !== 'admin')
 
-    return false;
+    if (
+      (view === 'admin-dashboard' ||
+        view === 'admin-services' ||
+        view === 'admin-operators' ||
+        view === 'admin-analytics') &&
+      userRole !== 'admin'
+    ) {
+      return false;
+    }
+
+    if (
+      (view === 'operator-dashboard' ||
+        view === 'operator-lots' ||
+        view === 'operator-pricing' ||
+        view === 'operator-reports' ||
+        view === 'operator-setup' ||
+        view === 'operator-layout-builder') &&
+      userRole !== 'operator' &&
+      userRole !== 'admin'
+    ) {
+      return false;
+    }
+
     return true;
   };
+
   const navigate = (view: AppView) => {
-    if (checkAccess(view)) {
-      setCurrentView(view);
-    } else {
-      setCurrentView('forbidden-403');
+    if (!checkAccess(view)) {
+      navigateToPath('/auth/login');
+      setCurrentView('user-login');
+      return;
     }
+
+    const path = buildPathForView(view, {
+      selectedLocationId: selectedLocationIdRef.current,
+      selectedBookingId: selectedBookingIdRef.current
+    });
+
+    navigateToPath(path);
   };
+
   if (isHydrating) {
     return (
-      <div className="min-h-screen bg-[#0B0114] flex items-center justify-center">
-        <div className="w-12 h-12 border-4 border-[#FFC92C] border-t-transparent rounded-full animate-spin"></div>
-      </div>);
-
+      <div className="flex min-h-screen items-center justify-center bg-[#0B0114]">
+        <div className="h-12 w-12 animate-spin rounded-full border-4 border-[#FFC92C] border-t-transparent" />
+      </div>
+    );
   }
-  // Simple router
+
+  const wrapPage = (pageName: string, content: React.ReactNode) => (
+    <PageErrorBoundary pageName={pageName}>{content}</PageErrorBoundary>
+  );
+
   const renderView = () => {
     switch (currentView) {
       case 'landing':
-        return <LandingPage navigate={navigate} />;
+        return wrapPage('Landing', <LandingPage navigate={navigate} />);
       case 'user-login':
-        return (
+        return wrapPage(
+          'Login',
           <LoginPage
-            navigate={(v) => {
+            navigate={(view) => {
               setIsAuthenticated(true);
-              // Detect role from destination
-              if (v === 'admin-dashboard') setUserRole('admin');else
-              if (v === 'operator-dashboard') setUserRole('operator');else
-              setUserRole('user');
-              setCurrentView(v);
-            }} />);
-
-
+              if (view === 'admin-dashboard' || view === 'admin-services') {
+                setUserRole('admin');
+              } else if (view === 'operator-dashboard') {
+                setUserRole('operator');
+              } else {
+                setUserRole('user');
+              }
+              navigate(view);
+            }}
+          />
+        );
       case 'user-signup':
-        return (
+        return wrapPage(
+          'Signup',
           <SignupPage
-            navigate={(v) => {
+            navigate={(view) => {
               setIsAuthenticated(true);
               setUserRole('user');
-              navigate(v);
-            }} />);
-
-
+              navigate(view);
+            }}
+          />
+        );
+      case 'driver-dashboard':
+        return wrapPage('Driver Dashboard', <DriverDashboardPage />);
       case 'user-search':
-        return (
-          <SearchPage
+        return wrapPage(
+          'Find Parking',
+          <FindParkingPage
             navigate={navigate}
-            onSelectLocation={(id) => setSelectedLocationId(id)} />);
-
-
+            onSelectLocation={updateSelectedLocationId}
+          />
+        );
+      case 'user-search-results':
+        return wrapPage(
+          'Search Results',
+          <SearchResultsPage
+            navigate={navigate}
+            onSelectLocation={updateSelectedLocationId}
+          />
+        );
       case 'user-parking-detail':
-        return (
+        return wrapPage(
+          'Parking Detail',
           <ParkingDetailPage
             navigate={navigate}
-            locationId={selectedLocationId || 'loc-1'}
-            onSelectSlot={(id) => setSelectedSlotId(id)} />);
-
-
+            locationId={selectedLocationId || 'vertex-bkc'}
+            onSelectSlot={setSelectedSlotId}
+          />
+        );
       case 'user-booking-confirm':
-        return (
+        return wrapPage(
+          'Booking',
           <BookingConfirmPage
             navigate={navigate}
-            locationId={selectedLocationId || 'loc-1'}
-            slotId={selectedSlotId || 'loc-1-F1-0-0'}
-            onConfirm={(id) => setSelectedBookingId(id)} />);
-
-
+            locationId={selectedLocationId || 'vertex-bkc'}
+            slotId={selectedSlotId || `${selectedLocationId || 'vertex-bkc'}-F1-0-0`}
+            onConfirm={(booking) => {
+              updateSelectedBookingId(booking.id);
+              setSelectedBooking(booking);
+            }}
+          />
+        );
       case 'user-qr-code':
-        return (
+        return wrapPage(
+          'Booking Confirmation',
           <QRCodePage
             navigate={navigate}
-            bookingId={selectedBookingId || 'BK-001'} />);
-
-
+            bookingId={selectedBookingId || 'BK-001'}
+            booking={selectedBooking || undefined}
+          />
+        );
       case 'user-booking-history':
-        return (
+        return wrapPage(
+          'Booking History',
           <BookingHistoryPage
             navigate={navigate}
-            onViewQR={(id) => {
-              setSelectedBookingId(id);
+            onViewQR={(bookingId) => {
+              updateSelectedBookingId(bookingId);
+              setSelectedBooking(null);
               navigate('user-qr-code');
-            }} />);
-
-
+            }}
+          />
+        );
       case 'user-profile':
-        return <ProfilePage navigate={navigate} />;
+        return wrapPage('Profile', <ProfilePage navigate={navigate} />);
       case 'operator-register':
-        return <OperatorRegisterPage navigate={navigate} />;
+        return wrapPage(
+          'Operator Register',
+          <OperatorRegisterPage
+            navigate={(view) => {
+              if (view === 'operator-dashboard' || view === 'operator-setup') {
+                setIsAuthenticated(true);
+                setUserRole('operator');
+              }
+              navigate(view);
+            }}
+          />
+        );
       case 'operator-setup':
-        return <ParkingSetupPage navigate={navigate} />;
+        return wrapPage('Parking Setup', <ParkingSetupPage navigate={navigate} />);
       case 'operator-layout-builder':
-        return <LayoutBuilderPage navigate={navigate} />;
+        return wrapPage('Layout Builder', <LayoutBuilderPage navigate={navigate} />);
       case 'operator-dashboard':
-        return <OperatorDashboardPage navigate={navigate} />;
+        return wrapPage(
+          'Operator Dashboard',
+          <OperatorHomeDashboardPage navigate={navigate} />
+        );
+      case 'operator-lots':
+        return wrapPage('Operator Lots', <OperatorLotsPage />);
+      case 'operator-pricing':
+        return wrapPage('Operator Pricing', <OperatorPricingPage />);
+      case 'operator-reports':
+        return wrapPage('Operator Reports', <OperatorReportsPage />);
       case 'admin-dashboard':
-        return <AdminDashboardPage navigate={navigate} />;
+        return wrapPage('Admin Dashboard', <AdminDashboardPage navigate={navigate} />);
+      case 'admin-services':
+        return wrapPage('Admin Services', <AdminServicesPage />);
+      case 'admin-operators':
+        return wrapPage('Admin Operators', <AdminOperatorsPage />);
+      case 'admin-analytics':
+        return wrapPage('Admin Analytics', <AdminAnalyticsPage />);
+      case 'not-found':
+        return wrapPage('404', <NotFoundPage navigate={navigate} />);
+      case 'server-error':
+        return wrapPage('500', <ServerErrorPage navigate={navigate} />);
       case 'forbidden-403':
-        return <ForbiddenPage navigate={navigate} />;
-      // Fallback for any unimplemented views
+        return wrapPage('Forbidden', <ForbiddenPage navigate={navigate} />);
       case 'admin-verification':
       case 'admin-users':
       case 'admin-bookings':
-        return (
-          <div className="min-h-screen flex flex-col items-center justify-center bg-[#0B0114] p-4">
-            <h2 className="text-2xl font-bold text-white mb-4 font-heading">
-              {currentView.
-              replace('admin-', '').
-              replace('-', ' ').
-              replace(/\b\w/g, (l) => l.toUpperCase())}
-            </h2>
-            <p className="text-[#94A3B8] mb-8">
-              This view is integrated into the Admin Dashboard.
-            </p>
-            <button
-              onClick={() => navigate('admin-dashboard')}
-              className="px-6 py-3 bg-[#FFC92C] text-[#0B0114] font-bold rounded-xl hover:bg-[#FFD54F] transition-colors">
-
-              Go to Admin Dashboard
-            </button>
-          </div>);
-
       default:
-        return <LandingPage navigate={navigate} />;
+        return wrapPage('404', <NotFoundPage navigate={navigate} />);
     }
   };
+
   return (
-    <div className="w-full min-h-screen bg-[#0B0114]">
+    <div className="min-h-screen w-full bg-[#0B0114]">
       {renderView()}
       <Toaster
         theme="dark"
@@ -206,8 +333,8 @@ export function App() {
               borderLeft: '4px solid #FFC92C'
             }
           }
-        }} />
-
-    </div>);
-
+        }}
+      />
+    </div>
+  );
 }

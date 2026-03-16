@@ -22,7 +22,12 @@ export interface ParkingSlot {
   floor: number;
   row: number;
   col: number;
-  status: 'available' | 'occupied' | 'reserved' | 'disabled';
+  status:
+    | 'available'
+    | 'occupied'
+    | 'reserved'
+    | 'disabled'
+    | 'soft_locked';
   type: 'regular' | 'handicap' | 'ev' | 'compact';
 }
 
@@ -99,7 +104,9 @@ export type AppView =
 'landing' |
 'user-login' |
 'user-signup' |
+'driver-dashboard' |
 'user-search' |
+'user-search-results' |
 'user-parking-detail' |
 'user-booking-confirm' |
 'user-qr-code' |
@@ -109,14 +116,23 @@ export type AppView =
 'operator-setup' |
 'operator-layout-builder' |
 'operator-dashboard' |
+'operator-lots' |
+'operator-pricing' |
+'operator-reports' |
 'admin-dashboard' |
+'admin-services' |
+'admin-operators' |
+'admin-analytics' |
 'admin-verification' |
 'admin-users' |
 'admin-bookings' |
+'not-found' |
+'server-error' |
 'forbidden-403';
 
 // NEW TYPES FOR PARKING ENGINE & LAYOUT BUILDER
-export type VehicleSlotType = 'car' | 'bike' | 'suv';
+export type SlotSizeCategory = 'bike' | 'car' | 'suv' | 'van';
+export type VehicleSlotType = Exclude<SlotSizeCategory, 'van'>;
 
 export interface CanvasElement {
   id: string;
@@ -170,4 +186,31 @@ export interface GroundVehicle {
   driverName: string;
   bookingId?: string;
   isWalkIn: boolean;
+}
+
+export interface BookingAlternativeSlot {
+  id: string;
+  lotId: string;
+  label: string;
+  floor: number;
+  status: 'available' | 'soft_locked' | 'occupied';
+  sizeCategory: SlotSizeCategory;
+  softLockExpires: string | null;
+}
+
+export interface BookingConflictResponse {
+  error: 'slot_taken';
+  message: string;
+  alternatives: BookingAlternativeSlot[];
+}
+
+export interface BookingCreateResponse {
+  id: string;
+  lotId: string;
+  slotId: string;
+  slotLabel: string;
+  status: 'confirmed';
+  vehicleType: SlotSizeCategory;
+  softLockExpires: string;
+  createdAt: string;
 }

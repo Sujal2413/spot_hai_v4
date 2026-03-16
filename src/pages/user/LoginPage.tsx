@@ -28,7 +28,7 @@ const roleConfig: {
   id: 'user',
   label: 'Driver',
   icon: <CarIcon className="w-4 h-4" />,
-  destination: 'user-search',
+  destination: 'driver-dashboard',
   color: '#FFC92C'
 },
 {

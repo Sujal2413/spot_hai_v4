@@ -12,14 +12,26 @@ import {
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Input } from '../../components/ui/Input';
-import { AppView } from '../../lib/types';
+import {
+  AppView,
+  Booking,
+  BookingConflictResponse,
+  BookingCreateResponse,
+  BookingAlternativeSlot,
+  VehicleSlotType
+} from '../../lib/types';
+import { apiFetch } from '../../lib/api';
 import { parkingLocations, generateParkingSlots } from '../../lib/mockData';
 import { BackNavigation } from '../../components/BackNavigation';
+import {
+  buildSeededParkingSlots,
+  findSeededLotByIdOrSlug
+} from '../../lib/seededRouteData';
 interface BookingConfirmPageProps {
   navigate: (view: AppView) => void;
   locationId: string;
   slotId: string;
-  onConfirm: (bookingId: string) => void;
+  onConfirm: (booking: Booking) => void;
 }
 export function BookingConfirmPage({
   navigate,
@@ -29,10 +41,19 @@ export function BookingConfirmPage({
 }: BookingConfirmPageProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [isConfirming, setIsConfirming] = useState(false);
+  const [selectedSlotId, setSelectedSlotId] = useState(slotId);
+  const [vehicleType, setVehicleType] = useState<VehicleSlotType>('car');
+  const [slotConflict, setSlotConflict] =
+    useState<BookingConflictResponse | null>(null);
+  const seededLocation = findSeededLotByIdOrSlug(locationId);
   const location =
-  parkingLocations.find((l) => l.id === locationId) || parkingLocations[0];
-  const slots = generateParkingSlots(location.id);
-  const slot = slots.find((s) => s.id === slotId) || slots[0];
+    seededLocation ||
+    parkingLocations.find((l) => l.id === locationId) ||
+    parkingLocations[0];
+  const slots = seededLocation
+    ? buildSeededParkingSlots(seededLocation.id)
+    : generateParkingSlots(location.id);
+  const slot = slots.find((s) => s.id === selectedSlotId) || slots[0];
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
   const [time, setTime] = useState('10:00');
   const [duration, setDuration] = useState('2');
@@ -46,20 +67,84 @@ export function BookingConfirmPage({
     }, 1000);
     return () => clearTimeout(timer);
   }, []);
-  const handleConfirm = () => {
+  const buildBookingPayload = (created: BookingCreateResponse): Booking => {
+    const startTime = new Date(`${date}T${time}:00`);
+    const endTime = new Date(startTime.getTime() + parseInt(duration) * 3600000);
+    return {
+      id: created.id,
+      locationId: location.id,
+      locationName: location.name,
+      locationAddress: location.address,
+      slotLabel: created.slotLabel,
+      floor: slot.floor,
+      userId: 'user-1',
+      userName: 'Rahul Sharma',
+      vehicleNumber,
+      startTime: startTime.toISOString(),
+      endTime: endTime.toISOString(),
+      duration: `${duration} ${parseInt(duration) === 1 ? 'hour' : 'hours'}`,
+      totalCost: totalCost + 10 + Math.round(totalCost * 0.18),
+      status: 'upcoming',
+      qrCode: `${created.id}-QR`,
+      createdAt: created.createdAt
+    };
+  };
+  const handleAlternativeSelect = (alternative: BookingAlternativeSlot) => {
+    setSelectedSlotId(alternative.id);
+    setSlotConflict(null);
+    toast.success(`Alternative slot ${alternative.label} selected`, {
+      description: 'You can retry payment and confirmation now.'
+    });
+  };
+  const handleConfirm = async () => {
     setIsConfirming(true);
-    // Simulate Atomic Booking Logic (Pessimistic Locking)
-    setTimeout(() => {
-      setIsConfirming(false);
-      const mockBookingId = `BK-${Math.floor(Math.random() * 10000).
-      toString().
-      padStart(4, '0')}`;
-      toast.success('Booking confirmed! Slot locked successfully.', {
-        description: `Your slot ${slot.label} is reserved.`
+    setSlotConflict(null);
+    try {
+      const response = await apiFetch('/api/bookings', {
+        method: 'POST',
+        body: JSON.stringify({
+          lotId: location.id,
+          slotId: selectedSlotId,
+          userId: 'user-1',
+          vehicleType,
+          vehicleNumber,
+          startTime: new Date(`${date}T${time}:00`).toISOString(),
+          durationHours: parseInt(duration),
+          totalAmount: totalCost + 10 + Math.round(totalCost * 0.18),
+          paymentMethod
+        })
       });
-      onConfirm(mockBookingId);
+      const payload = await response.json();
+
+      if (response.status === 409 && payload.error === 'slot_taken') {
+        const conflict = payload as BookingConflictResponse;
+        setSlotConflict(conflict);
+        toast.error(conflict.message);
+        return;
+      }
+
+      if (!response.ok) {
+        throw new Error(
+          payload?.message || 'Unable to confirm your booking right now.'
+        );
+      }
+
+      const created = payload as BookingCreateResponse;
+      const booking = buildBookingPayload(created);
+      toast.success('Booking confirmed! Slot locked successfully.', {
+        description: `Your slot ${created.slotLabel} is reserved.`
+      });
+      onConfirm(booking);
       navigate('user-qr-code');
-    }, 1500);
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Unable to confirm your booking right now.';
+      toast.error(message);
+    } finally {
+      setIsConfirming(false);
+    }
   };
   if (isLoading) {
     return (
@@ -226,6 +311,26 @@ export function BookingConfirmPage({
             <h3 className="text-base font-bold text-white mb-4 font-heading">
               Vehicle Details
             </h3>
+            <div className="mb-4">
+              <label className="block text-sm font-medium text-[#94A3B8] mb-1">
+                Vehicle Type
+              </label>
+              <select
+                value={vehicleType}
+                onChange={(e) => setVehicleType(e.target.value as VehicleSlotType)}
+                className="block w-full pl-3 pr-10 py-3 bg-white/5 border border-white/10 text-white rounded-lg focus:ring-[#FFC92C] focus:border-transparent sm:text-sm">
+
+                {['car', 'bike', 'suv'].map((option) =>
+                  <option
+                    key={option}
+                    value={option}
+                    className="bg-[#1A0232] text-white capitalize">
+
+                    {option}
+                  </option>
+                )}
+              </select>
+            </div>
             <Input
               label="Vehicle Registration Number"
               value={vehicleNumber}
@@ -233,6 +338,36 @@ export function BookingConfirmPage({
               placeholder="e.g. MH-01-AB-1234" />
 
           </Card>
+
+          {slotConflict &&
+          <Card className="p-6 border border-[#FF4D6A]/30 bg-[#FF4D6A]/5">
+              <h3 className="text-base font-bold text-white mb-2 font-heading">
+                Slot just taken
+              </h3>
+              <p className="text-sm text-[#94A3B8] mb-4">{slotConflict.message}</p>
+              <div className="space-y-3">
+                {slotConflict.alternatives.map((alternative) =>
+                <button
+                  key={alternative.id}
+                  onClick={() => handleAlternativeSelect(alternative)}
+                  className="w-full rounded-xl border border-white/10 bg-white/5 p-4 text-left transition-colors hover:border-[#FFC92C] hover:bg-[#FFC92C]/10">
+
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="font-bold text-white">{alternative.label}</p>
+                        <p className="text-sm text-[#94A3B8] capitalize">
+                          Floor {alternative.floor} • {alternative.sizeCategory}
+                        </p>
+                      </div>
+                      <span className="text-sm font-medium text-[#C9FF3F]">
+                        Available
+                      </span>
+                    </div>
+                  </button>
+                )}
+              </div>
+            </Card>
+          }
 
           {/* Payment Method */}
           <Card className="p-6">
