@@ -67,8 +67,8 @@ async function localFallbackDispatch(payload) {
 export async function dispatchOtp(payload) {
   const normalizedPayload = {
     ...payload,
-    email: normalizeEmail(payload.email),
-    phone: normalizePhone(payload.phone)
+    email: normalizeEmail(typeof payload.email === 'string' ? payload.email : ''),
+    phone: normalizePhone(typeof payload.phone === 'string' ? payload.phone : '')
   };
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), NOTIFICATION_REQUEST_TIMEOUT_MS);

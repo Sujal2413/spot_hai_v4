@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import nodemailer from 'nodemailer';
 
 export const REQUEST_TIMEOUT_MS = Number(
   process.env.PROVIDER_REQUEST_TIMEOUT_MS || 5000
@@ -13,11 +14,14 @@ const TWILIO_AUTH_TOKEN = process.env.TWILIO_AUTH_TOKEN?.trim() || '';
 const TWILIO_FROM_NUMBER = process.env.TWILIO_FROM_NUMBER?.trim() || '';
 const MSG91_AUTH_KEY = process.env.MSG91_AUTH_KEY?.trim() || '';
 const MSG91_TEMPLATE_ID = process.env.MSG91_TEMPLATE_ID?.trim() || '';
-const SENDGRID_API_KEY = process.env.SENDGRID_API_KEY?.trim() || '';
-const SENDGRID_FROM_EMAIL = process.env.SENDGRID_FROM_EMAIL?.trim() || '';
-const SENDGRID_FROM_NAME =
-  process.env.SENDGRID_FROM_NAME?.trim() || 'Spot hai Support';
+const GMAIL_USER = process.env.GMAIL_USER?.trim() || '';
+const GMAIL_APP_PASSWORD = process.env.GMAIL_APP_PASSWORD?.trim() || '';
+const GMAIL_FROM_EMAIL =
+  process.env.GMAIL_FROM_EMAIL?.trim() || GMAIL_USER;
+const GMAIL_FROM_NAME =
+  process.env.GMAIL_FROM_NAME?.trim() || 'Spot hai Support';
 const ALLOW_CONSOLE_FALLBACK =
+  !IS_PRODUCTION &&
   process.env.ALLOW_NOTIFICATION_CONSOLE_FALLBACK === 'true';
 
 const providerCircuitState = new Map();
@@ -250,17 +254,21 @@ export function validateProviderConfigurationAtStartup() {
   const issues = [];
   const emailProvider = (process.env.EMAIL_PROVIDER || '').trim().toLowerCase();
 
-  if (emailProvider === 'sendgrid') {
-    if (!SENDGRID_API_KEY) {
-      issues.push('SENDGRID_API_KEY is required when EMAIL_PROVIDER=sendgrid.');
+  if (emailProvider === 'gmail' || emailProvider === 'nodemailer') {
+    if (!GMAIL_USER) {
+      issues.push('GMAIL_USER is required when EMAIL_PROVIDER=gmail.');
     }
 
-    if (!SENDGRID_FROM_EMAIL) {
-      issues.push('SENDGRID_FROM_EMAIL is required when EMAIL_PROVIDER=sendgrid.');
+    if (!GMAIL_APP_PASSWORD) {
+      issues.push('GMAIL_APP_PASSWORD is required when EMAIL_PROVIDER=gmail.');
+    }
+
+    if (!GMAIL_FROM_EMAIL) {
+      issues.push('GMAIL_FROM_EMAIL is required when EMAIL_PROVIDER=gmail.');
     } else if (
-      !isValidEmailDestination(normalizeEmailDestination(SENDGRID_FROM_EMAIL))
+      !isValidEmailDestination(normalizeEmailDestination(GMAIL_FROM_EMAIL))
     ) {
-      issues.push('SENDGRID_FROM_EMAIL must be a valid verified sender email.');
+      issues.push('GMAIL_FROM_EMAIL must be a valid Gmail sender email.');
     }
   }
 
@@ -525,96 +533,97 @@ class Msg91SmsProvider {
   }
 }
 
-class SendGridEmailProvider {
+class GmailSmtpEmailProvider {
   constructor() {
-    this.name = 'sendgrid';
+    this.name = 'gmail-smtp';
   }
 
   async sendOtp(payload) {
-    const apiKey = SENDGRID_API_KEY;
-    const from = normalizeEmailDestination(SENDGRID_FROM_EMAIL);
+    const user = normalizeEmailDestination(GMAIL_USER);
+    const appPassword = GMAIL_APP_PASSWORD;
+    const from = normalizeEmailDestination(GMAIL_FROM_EMAIL);
 
-    if (!apiKey || !from || !isValidEmailDestination(from)) {
+    if (!user || !appPassword || !from || !isValidEmailDestination(from)) {
       throw createNotificationError(
-        'sendgrid_not_configured',
-        'SendGrid credentials or sender email are not configured.',
+        'gmail_not_configured',
+        'Gmail SMTP credentials or sender email are not configured.',
         500,
         { provider: this.name, countTowardCircuit: false }
       );
     }
 
     const message = buildOtpMessage(payload);
+    const transporter = nodemailer.createTransport({
+      service: 'gmail',
+      auth: {
+        user,
+        pass: appPassword
+      },
+      connectionTimeout: REQUEST_TIMEOUT_MS,
+      greetingTimeout: REQUEST_TIMEOUT_MS,
+      socketTimeout: REQUEST_TIMEOUT_MS
+    });
 
     try {
-      const response = await fetchWithTimeout('https://api.sendgrid.com/v3/mail/send', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          personalizations: [{ to: [{ email: payload.email }] }],
-          from: { email: from, name: SENDGRID_FROM_NAME },
-          subject: message.subject,
-          content: [{ type: 'text/html', value: message.html }]
-        })
+      const response = await transporter.sendMail({
+        from: `${GMAIL_FROM_NAME} <${from}>`,
+        to: payload.email,
+        subject: message.subject,
+        html: message.html
       });
-
-      if (!response.ok) {
-        const providerPayload = await parseProviderResponse(response);
-        throw createNotificationError(
-          'provider_rejected',
-          providerPayload?.errors?.[0]?.message ||
-            'SendGrid rejected the OTP send request.',
-          503,
-          {
-            provider: this.name,
-            providerStatus: response.status,
-            providerResponseBody: providerPayload,
-            fromEmail: from,
-            destination: payload.email
-          }
-        );
-      }
 
       return {
         provider: this.name,
         channel: 'email',
         destination: payload.email,
         providerMessageId:
-          response.headers.get('x-message-id') || `sendgrid-${randomUUID()}`,
+          response.messageId || `gmail-smtp-${randomUUID()}`,
         timestamp: nowIsoString(),
         fallbackUsed: false
       };
     } catch (error) {
-      if (error.name === 'AbortError') {
+      if (
+        error.code === 'ETIMEDOUT' ||
+        error.code === 'ESOCKET' ||
+        error.code === 'ECONNECTION' ||
+        error.command === 'CONN'
+      ) {
         throw createNotificationError(
           'provider_timeout',
-          'SendGrid request timed out.',
+          'Gmail SMTP request timed out.',
           503,
           { provider: this.name }
         );
       }
+
+      console.error('[notification-service][gmail-smtp] delivery failed', {
+        destination: payload.email,
+        fromEmail: from,
+        code: error.code || 'gmail_smtp_delivery_failed',
+        message: error.message,
+        response: error.response || null,
+        responseCode: error.responseCode || null,
+        command: error.command || null
+      });
 
       if (!error.code) {
         throw createNotificationError(
           'provider_network_error',
-          'SendGrid request failed before a response was received.',
+          'Gmail SMTP request failed before a response was received.',
           503,
           { provider: this.name }
         );
       }
 
-      console.error('[notification-service][sendgrid] delivery failed', {
-        destination: payload.email,
-        fromEmail: from,
-        providerStatus: error.providerStatus || null,
-        code: error.code || 'sendgrid_delivery_failed',
-        message: error.message,
-        providerResponseBody: error.providerResponseBody || null
-      });
-
-      throw error;
+      throw createNotificationError(
+        'provider_rejected',
+        error.message || 'Gmail SMTP rejected the OTP send request.',
+        503,
+        {
+          provider: this.name,
+          destination: payload.email
+        }
+      );
     }
   }
 }
@@ -634,8 +643,9 @@ function resolveProviderInstance(providerName, channel, allowMockProvider) {
   }
 
   switch (providerName) {
-    case 'sendgrid':
-      return new SendGridEmailProvider();
+    case 'gmail':
+    case 'nodemailer':
+      return new GmailSmtpEmailProvider();
     case 'mock':
       return allowMockProvider ? new MockEmailProvider() : null;
     default:
@@ -644,28 +654,42 @@ function resolveProviderInstance(providerName, channel, allowMockProvider) {
 }
 
 function buildProviderList(channel) {
-  const primaryEnv =
-    channel === 'sms'
-      ? process.env.SMS_PROVIDER || (!IS_PRODUCTION ? 'mock' : '')
-      : process.env.EMAIL_PROVIDER || (!IS_PRODUCTION ? 'mock' : '');
-  const fallbackEnv =
-    channel === 'sms'
-      ? process.env.SMS_FALLBACK_PROVIDER || ''
-      : process.env.EMAIL_FALLBACK_PROVIDER || '';
-  const forceSendGridPrimary = channel === 'email' && primaryEnv === 'sendgrid';
-  const allowMockProvider =
-    !forceSendGridPrimary &&
-    (ALLOW_CONSOLE_FALLBACK ||
+  if (channel === 'email') {
+    const primaryEnv = (process.env.EMAIL_PROVIDER || (!IS_PRODUCTION ? 'mock' : ''))
+      .trim()
+      .toLowerCase();
+    const fallbackEnv = (process.env.EMAIL_FALLBACK_PROVIDER || '').trim().toLowerCase();
+
+    if (primaryEnv === 'gmail' || primaryEnv === 'nodemailer') {
+      return [new GmailSmtpEmailProvider()];
+    }
+
+    const allowMockProvider =
+      ALLOW_CONSOLE_FALLBACK ||
       primaryEnv === 'mock' ||
       fallbackEnv === 'mock' ||
-      (!IS_PRODUCTION && !primaryEnv));
+      (!IS_PRODUCTION && !primaryEnv);
+    const providerNames = [...new Set([primaryEnv, fallbackEnv, 'gmail'].filter(Boolean))];
 
-  const explicitProviders = [primaryEnv, fallbackEnv]
-    .filter(Boolean)
-    .filter((providerName) => !(forceSendGridPrimary && providerName === 'mock'));
-  const rotationDefaults =
-    channel === 'sms' ? ['twilio', 'msg91'] : ['sendgrid'];
-  const providerNames = [...new Set([...explicitProviders, ...rotationDefaults])];
+    if (allowMockProvider) {
+      providerNames.push('mock');
+    }
+
+    return providerNames
+      .map((providerName) => resolveProviderInstance(providerName, channel, allowMockProvider))
+      .filter(Boolean);
+  }
+
+  const primaryEnv =
+    process.env.SMS_PROVIDER || (!IS_PRODUCTION ? 'mock' : '');
+  const fallbackEnv = process.env.SMS_FALLBACK_PROVIDER || '';
+  const allowMockProvider =
+    ALLOW_CONSOLE_FALLBACK ||
+    primaryEnv === 'mock' ||
+    fallbackEnv === 'mock' ||
+    (!IS_PRODUCTION && !primaryEnv);
+
+  const providerNames = [...new Set([primaryEnv, fallbackEnv, 'twilio', 'msg91'].filter(Boolean))];
 
   if (allowMockProvider) {
     providerNames.push('mock');

@@ -135,7 +135,7 @@ export function SignupPage({ navigate, onOtpChallenge }: SignupPageProps) {
 
       <div className="mt-12 sm:mx-auto sm:w-full sm:max-w-3xl">
         <Card className="border-white/10 bg-[#140122] p-10 sm:p-12">
-          <form className="space-y-10" onSubmit={handleSubmit}>
+          <form className="space-y-6" onSubmit={handleSubmit}>
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
               <Input
                 label="First Name"
@@ -191,7 +191,7 @@ export function SignupPage({ navigate, onOtpChallenge }: SignupPageProps) {
               />
             </div>
 
-            <div className="text-center">
+            <div className="mt-10 text-center">
               <Button
                 type="submit"
                 variant="primary"
