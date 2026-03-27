@@ -2,6 +2,13 @@ import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { dispatchOtp } from '../lib/notificationClient.js';
 import {
+  authenticateAccount,
+  createPasswordRecord,
+  findAccountByEmail,
+  registerAccount,
+  validatePassword
+} from '../lib/accountStore.js';
+import {
   buildUserProfile,
   isValidE164Phone,
   isValidEmail,
@@ -22,6 +29,59 @@ import {
 import { createOtpChallenge, isOtpFormatValid } from '../lib/otp.js';
 
 const router = express.Router();
+const INCLUDE_OTP_PREVIEW =
+  process.env.NODE_ENV !== 'production' &&
+  process.env.INCLUDE_OTP_PREVIEW !== 'false';
+const INCLUDE_DELIVERY_DIAGNOSTICS =
+  process.env.NODE_ENV !== 'production' &&
+  process.env.INCLUDE_DELIVERY_DIAGNOSTICS !== 'false';
+
+function extractPassword(body = {}) {
+  return typeof body.password === 'string' ? body.password : '';
+}
+
+function withOtpPreview(payload, otp) {
+  if (!INCLUDE_OTP_PREVIEW) {
+    return payload;
+  }
+
+  return {
+    ...payload,
+    otpPreview: otp
+  };
+}
+
+function isMockDeliveryProvider(provider) {
+  return provider === 'mock-email' || provider === 'mock-sms' || provider === 'local-console-fallback';
+}
+
+function withDeliveryDiagnostics(payload, dispatchResult) {
+  if (!INCLUDE_DELIVERY_DIAGNOSTICS) {
+    return payload;
+  }
+
+  const deliveries = Array.isArray(dispatchResult?.deliveries)
+    ? dispatchResult.deliveries
+    : [];
+
+  if (deliveries.length === 0) {
+    return payload;
+  }
+
+  return {
+    ...payload,
+    deliveryDiagnostics: deliveries.map((delivery) => ({
+      channel: delivery?.channel === 'sms' ? 'sms' : 'email',
+      provider: typeof delivery?.provider === 'string' ? delivery.provider : 'unknown',
+      fallbackUsed: Boolean(delivery?.fallbackUsed),
+      mocked: isMockDeliveryProvider(delivery?.provider)
+    }))
+  };
+}
+
+function withOtpDebug(payload, otp, dispatchResult) {
+  return withDeliveryDiagnostics(withOtpPreview(payload, otp), dispatchResult);
+}
 
 function sanitizeRequestProfile(body = {}) {
   return {
@@ -96,6 +156,26 @@ function validateAuthStart(body, profile) {
   };
 }
 
+function validateSignupPassword(body) {
+  const passwordValidation = validatePassword(extractPassword(body));
+
+  if (!passwordValidation.ok) {
+    return {
+      ok: false,
+      status: passwordValidation.error === 'missing_password' ? 400 : 422,
+      payload: {
+        error: passwordValidation.error,
+        message: passwordValidation.message
+      }
+    };
+  }
+
+  return {
+    ok: true,
+    password: passwordValidation.password
+  };
+}
+
 function logOtpDispatchFailure({
   sessionId,
   transactionId,
@@ -138,6 +218,76 @@ function resolveOtpDeliveryFailureMessage(error, fallbackMessage) {
   );
 }
 
+router.post('/login', async (req, res, next) => {
+  try {
+    const email = normalizeEmail(req.body?.email);
+    const role =
+      req.body?.role === 'operator' || req.body?.role === 'admin'
+        ? req.body.role
+        : 'user';
+    const passwordValidation = validatePassword(extractPassword(req.body));
+
+    if (!email) {
+      res.status(400).json({
+        error: 'missing_email',
+        message: 'Email address is required.'
+      });
+      return;
+    }
+
+    if (!isValidEmail(email)) {
+      res.status(422).json({
+        error: 'invalid_email',
+        message: 'Email address is malformed.'
+      });
+      return;
+    }
+
+    if (!passwordValidation.ok) {
+      res.status(passwordValidation.error === 'missing_password' ? 400 : 422).json({
+        error: passwordValidation.error,
+        message: passwordValidation.message
+      });
+      return;
+    }
+
+    const authentication = authenticateAccount({
+      email,
+      password: passwordValidation.password,
+      role
+    });
+
+    if (!authentication.ok) {
+      res.status(authentication.error === 'role_mismatch' ? 403 : 401).json({
+        error: authentication.error,
+        message: authentication.message
+      });
+      return;
+    }
+
+    const tokens = issueTokenPair(authentication.user);
+
+    storeRefreshSession({
+      tokenId: tokens.refreshTokenId,
+      userId: authentication.user.id,
+      role: authentication.user.role,
+      expiresAt: tokens.refreshTokenExpiresAt
+    });
+
+    res.json({
+      status: 'authenticated',
+      role: authentication.user.role,
+      user: authentication.user,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      accessTokenExpiresAt: tokens.accessTokenExpiresAt,
+      refreshTokenExpiresAt: tokens.refreshTokenExpiresAt
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.post('/request-otp', async (req, res, next) => {
   try {
     const profile = sanitizeRequestProfile(req.body);
@@ -154,15 +304,47 @@ router.post('/request-otp', async (req, res, next) => {
       return;
     }
 
+    let accountDraft = null;
+
+    if (validation.purpose === 'signup') {
+      const passwordCheck = validateSignupPassword(req.body);
+      if (!passwordCheck.ok) {
+        res.status(passwordCheck.status).json(passwordCheck.payload);
+        return;
+      }
+
+      if (findAccountByEmail(profile.email)) {
+        res.status(409).json({
+          error: 'account_already_exists',
+          message: 'An account with this email already exists. Please sign in instead.'
+        });
+        return;
+      }
+
+      accountDraft = {
+        passwordRecord: createPasswordRecord(passwordCheck.password)
+      };
+    }
+
     const challenge = createOtpChallenge();
     const created = createOtpSession({
       purpose: validation.purpose,
       role: validation.role,
       profile,
-      challenge
+      challenge,
+      accountDraft
     });
 
     if (!created.ok) {
+      if (
+        validation.purpose === 'signup' &&
+        created.error === 'otp_cooldown_active' &&
+        created.session &&
+        accountDraft
+      ) {
+        created.session.accountDraft = accountDraft;
+      }
+
       res.status(429).json({
         error: created.error,
         message: 'OTP resend is on cooldown. Please wait before requesting another code.',
@@ -177,7 +359,7 @@ router.post('/request-otp', async (req, res, next) => {
     const sessionSummary = getOtpSessionSummary(created.session);
 
     try {
-      await dispatchOtp({
+      const dispatchResult = await dispatchOtp({
         sessionId: created.session.id,
         transactionId,
         deliveryId,
@@ -198,7 +380,7 @@ router.post('/request-otp', async (req, res, next) => {
         status: 'delivered'
       });
 
-      res.status(201).json(sessionSummary);
+      res.status(201).json(withOtpDebug(sessionSummary, challenge.otp, dispatchResult));
       return;
     } catch (error) {
       if (error.code === 'notification_dispatch_timeout') {
@@ -213,7 +395,7 @@ router.post('/request-otp', async (req, res, next) => {
           notificationServiceUrl: error.notificationServiceUrl
         });
 
-        res.status(504).json({
+        res.status(504).json(withOtpPreview({
           ...sessionSummary,
           error: 'otp_delivery_timeout',
           deliveryStatus: 'pending',
@@ -223,7 +405,7 @@ router.post('/request-otp', async (req, res, next) => {
             error.notificationServiceUrl ||
             process.env.NOTIFICATION_SERVICE_URL ||
             'http://127.0.0.1:4005'
-        });
+        }, challenge.otp));
         return;
       }
 
@@ -292,7 +474,7 @@ router.post('/resend-otp', async (req, res, next) => {
     const deliveryId = randomUUID();
 
     try {
-      await dispatchOtp({
+      const dispatchResult = await dispatchOtp({
         sessionId: result.session.id,
         transactionId,
         deliveryId,
@@ -315,7 +497,13 @@ router.post('/resend-otp', async (req, res, next) => {
         status: 'delivered'
       });
 
-      res.json(getOtpSessionSummary(updatedSession || result.session));
+      res.json(
+        withOtpDebug(
+          getOtpSessionSummary(updatedSession || result.session),
+          challenge.otp,
+          dispatchResult
+        )
+      );
       return;
     } catch (error) {
       if (error.code === 'notification_dispatch_timeout') {
@@ -332,7 +520,7 @@ router.post('/resend-otp', async (req, res, next) => {
           notificationServiceUrl: error.notificationServiceUrl
         });
 
-        res.status(504).json({
+        res.status(504).json(withOtpPreview({
           ...getOtpSessionSummary(updatedSession || result.session),
           error: 'otp_delivery_timeout',
           deliveryStatus: 'pending',
@@ -342,7 +530,7 @@ router.post('/resend-otp', async (req, res, next) => {
             error.notificationServiceUrl ||
             process.env.NOTIFICATION_SERVICE_URL ||
             'http://127.0.0.1:4005'
-        });
+        }, challenge.otp));
         return;
       }
 
@@ -413,7 +601,38 @@ router.post('/verify-otp', async (req, res, next) => {
       return;
     }
 
-    const user = buildUserProfile(result.session);
+    let user;
+
+    if (result.session.purpose === 'signup') {
+      const passwordRecord = result.session.accountDraft?.passwordRecord;
+
+      if (!passwordRecord?.passwordHash || !passwordRecord?.salt) {
+        res.status(500).json({
+          error: 'account_registration_failed',
+          message: 'Account setup could not be completed. Please sign up again.'
+        });
+        return;
+      }
+
+      const registration = registerAccount({
+        role: result.session.role,
+        profile: result.session.profile,
+        passwordRecord
+      });
+
+      if (!registration.ok) {
+        res.status(registration.error === 'account_already_exists' ? 409 : 400).json({
+          error: registration.error,
+          message: registration.message
+        });
+        return;
+      }
+
+      user = registration.user;
+    } else {
+      user = buildUserProfile(result.session);
+    }
+
     const tokens = issueTokenPair(user);
 
     storeRefreshSession({

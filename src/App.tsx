@@ -311,7 +311,7 @@ export function App() {
       case 'user-login':
         return wrapPage(
           'Login',
-          <LoginPage navigate={navigate} onOtpChallenge={handleOtpChallenge} />
+          <LoginPage navigate={navigate} onAuthenticated={handleVerified} />
         );
       case 'user-signup':
         return wrapPage(
@@ -320,7 +320,10 @@ export function App() {
         );
       case 'user-verify':
         if (!isPendingVerificationState(authState)) {
-          return wrapPage('Login', <LoginPage navigate={navigate} onOtpChallenge={handleOtpChallenge} />);
+          return wrapPage(
+            'Login',
+            <LoginPage navigate={navigate} onAuthenticated={handleVerified} />
+          );
         }
 
         return wrapPage(

@@ -4,6 +4,13 @@ export type AuthRole = 'user' | 'operator' | 'admin';
 export type AuthPurpose = 'login' | 'signup';
 export type OtpChannel = 'email' | 'sms';
 
+export interface OtpDeliveryDiagnostic {
+  channel: OtpChannel;
+  provider: string;
+  fallbackUsed: boolean;
+  mocked: boolean;
+}
+
 export interface AuthProfile {
   name: string;
   email: string;
@@ -24,6 +31,8 @@ export interface OtpChallengeResponse {
     phone?: string;
   };
   profile: AuthProfile;
+  otpPreview?: string;
+  deliveryDiagnostics?: OtpDeliveryDiagnostic[];
 }
 
 export interface AuthenticatedUser {

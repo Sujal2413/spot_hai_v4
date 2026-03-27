@@ -1,3 +1,4 @@
+import './loadEnv.js';
 import { createHash } from 'node:crypto';
 import express from 'express';
 import {

@@ -5,23 +5,20 @@ import {
   ArrowLeftIcon,
   CarIcon,
   LayoutDashboardIcon,
+  LockIcon,
   MailIcon,
-  PhoneIcon,
   ShieldCheckIcon
 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Card } from '../../components/ui/Card';
-import { type OtpChallengeResponse, type AuthRole } from '../../lib/auth';
+import { type AuthRole, type AuthenticatedResponse } from '../../lib/auth';
 import { apiFetch } from '../../lib/api';
 import { AppView } from '../../lib/types';
 
 interface LoginPageProps {
   navigate: (view: AppView) => void;
-  onOtpChallenge: (
-    challenge: OtpChallengeResponse,
-    destinationView: AppView
-  ) => void;
+  onAuthenticated: (response: AuthenticatedResponse) => void;
 }
 
 type LoginRoleConfig = {
@@ -30,6 +27,11 @@ type LoginRoleConfig = {
   icon: JSX.Element;
   destination: AppView;
   color: string;
+};
+
+type LoginResponse = Partial<AuthenticatedResponse> & {
+  error?: string;
+  message?: string;
 };
 
 const ROLE_CONFIG: LoginRoleConfig[] = [
@@ -56,16 +58,48 @@ const ROLE_CONFIG: LoginRoleConfig[] = [
   }
 ];
 
-export function LoginPage({ navigate, onOtpChallenge }: LoginPageProps) {
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function validatePassword(value: string) {
+  if (!value) {
+    return 'Password is required.';
+  }
+
+  if (value.length < 8) {
+    return 'Password must be at least 8 characters long.';
+  }
+
+  if (!/[a-z]/.test(value) || !/[A-Z]/.test(value) || !/\d/.test(value)) {
+    return 'Password must include uppercase, lowercase, and a number.';
+  }
+
+  return '';
+}
+
+export function LoginPage({ navigate, onAuthenticated }: LoginPageProps) {
   const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
+  const [password, setPassword] = useState('');
   const [selectedRole, setSelectedRole] = useState<AuthRole>('user');
   const [isLoading, setIsLoading] = useState(false);
+  const [emailError, setEmailError] = useState('');
+  const [passwordError, setPasswordError] = useState('');
 
   const currentRole = useMemo(
     () => ROLE_CONFIG.find((role) => role.id === selectedRole) || ROLE_CONFIG[0],
     [selectedRole]
   );
+
+  const roleHint = useMemo(() => {
+    if (selectedRole === 'operator') {
+      return 'Local demo access: operator@spothai.local with password Operator@123';
+    }
+
+    if (selectedRole === 'admin') {
+      return 'Local demo access: admin@spothai.local with password Admin@123';
+    }
+
+    return 'Use the same email and password you created during sign-up.';
+  }, [selectedRole]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -74,56 +108,59 @@ export function LoginPage({ navigate, onOtpChallenge }: LoginPageProps) {
       return;
     }
 
-    if (!email.trim() && !phone.trim()) {
-      toast.error('Enter an email or mobile number to receive the OTP.');
+    const trimmedEmail = email.trim().toLowerCase();
+    const nextEmailError = trimmedEmail ? (EMAIL_REGEX.test(trimmedEmail) ? '' : 'Enter a valid email address.') : 'Email address is required.';
+    const nextPasswordError = validatePassword(password);
+
+    setEmailError(nextEmailError);
+    setPasswordError(nextPasswordError);
+
+    if (nextEmailError || nextPasswordError) {
       return;
     }
 
     setIsLoading(true);
 
     try {
-      const response = await apiFetch('/api/auth/request-otp', {
+      const response = await apiFetch('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({
-          purpose: 'login',
           role: selectedRole,
-          email,
-          phone
+          email: trimmedEmail,
+          password
         })
       });
-      const payload = (await response.json()) as Partial<OtpChallengeResponse> & {
-        error?: string;
-        message?: string;
-        deliveryStatus?: string;
-      };
+      const payload = (await response.json()) as LoginResponse;
 
-      if (response.status === 504 && payload.sessionId) {
-        onOtpChallenge(payload as OtpChallengeResponse, currentRole.destination);
-        toast.error(
-          payload.message ||
-            'OTP delivery confirmation timed out. Check the verify screen for the code.'
-        );
+      if (!response.ok) {
+        const message = payload.message || 'Unable to sign in right now.';
+
+        if (payload.error === 'invalid_email') {
+          setEmailError(message);
+        } else if (
+          payload.error === 'missing_password' ||
+          payload.error === 'password_too_short' ||
+          payload.error === 'password_too_weak'
+        ) {
+          setPasswordError(message);
+        } else {
+          toast.error(message);
+        }
+
         return;
       }
 
-      if (!response.ok && payload.error !== 'otp_cooldown_active') {
-        toast.error(payload.message || 'Unable to send the OTP right now.');
+      if (!payload.accessToken || !payload.refreshToken || !payload.user) {
+        toast.error('The sign-in response was incomplete.');
         return;
       }
 
-      if (!payload.sessionId) {
-        toast.error('The OTP session was not created correctly.');
-        return;
-      }
-
-      onOtpChallenge(payload as OtpChallengeResponse, currentRole.destination);
-      toast.success(
-        response.ok
-          ? `OTP sent for ${currentRole.label.toLowerCase()} access`
-          : 'OTP already sent recently. Continue on the verify screen.'
+      onAuthenticated(payload as AuthenticatedResponse);
+      toast.success(`Signed in as ${currentRole.label}`);
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : 'Unable to sign in right now.'
       );
-    } catch {
-      toast.error('Unable to send the OTP right now.');
     } finally {
       setIsLoading(false);
     }
@@ -146,11 +183,10 @@ export function LoginPage({ navigate, onOtpChallenge }: LoginPageProps) {
           </div>
         </div>
         <h2 className="text-center text-3xl font-bold text-white font-heading">
-          Sign in with OTP
+          Sign in with password
         </h2>
         <p className="mt-2 text-center text-sm text-[#94A3B8]">
-          Enter your email, mobile number, or both. You&apos;ll stay on the verify
-          route until the OTP is confirmed or expires.
+          Enter your email and password to continue to your SpotHai dashboard.
         </p>
       </motion.div>
 
@@ -188,6 +224,7 @@ export function LoginPage({ navigate, onOtpChallenge }: LoginPageProps) {
                 </button>
               ))}
             </div>
+            <p className="mt-3 text-center text-xs text-[#94A3B8]">{roleHint}</p>
           </div>
 
           <form className="space-y-6" onSubmit={handleSubmit}>
@@ -195,28 +232,44 @@ export function LoginPage({ navigate, onOtpChallenge }: LoginPageProps) {
               label="Email Address"
               type="email"
               value={email}
-              onChange={setEmail}
+              onChange={(value) => {
+                setEmail(value);
+                if (emailError) {
+                  setEmailError('');
+                }
+              }}
               icon={<MailIcon className="h-5 w-5" />}
               placeholder="name@example.com"
+              autoComplete="email"
+              error={emailError}
+              required
             />
 
             <Input
-              label="Mobile Number"
-              type="tel"
-              value={phone}
-              onChange={setPhone}
-              icon={<PhoneIcon className="h-5 w-5" />}
-              placeholder="+91 98765 43210"
+              label="Password"
+              type="password"
+              value={password}
+              onChange={(value) => {
+                setPassword(value);
+                if (passwordError) {
+                  setPasswordError('');
+                }
+              }}
+              icon={<LockIcon className="h-5 w-5" />}
+              placeholder="Enter your password"
+              autoComplete="current-password"
+              error={passwordError}
+              required
             />
 
             <Button type="submit" variant="primary" fullWidth size="lg" disabled={isLoading}>
               {isLoading ? (
                 <span className="flex items-center">
                   <span className="mr-2 h-5 w-5 animate-spin rounded-full border-2 border-[#0B0114] border-t-transparent" />
-                  Sending OTP...
+                  Signing in...
                 </span>
               ) : (
-                `Send OTP for ${currentRole.label}`
+                `Sign in as ${currentRole.label}`
               )}
             </Button>
           </form>

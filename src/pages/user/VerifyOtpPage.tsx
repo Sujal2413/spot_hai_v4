@@ -107,6 +107,28 @@ export function VerifyOtpPage({
     return targets;
   }, [pendingSession.maskedTargets.email, pendingSession.maskedTargets.phone]);
 
+  const deliveryDiagnosticMessage = useMemo(() => {
+    const diagnostics = pendingSession.deliveryDiagnostics || [];
+
+    if (diagnostics.length === 0) {
+      return '';
+    }
+
+    const summary = diagnostics
+      .map((diagnostic) => `${diagnostic.channel} via ${diagnostic.provider}`)
+      .join(', ');
+
+    if (diagnostics.some((diagnostic) => diagnostic.mocked)) {
+      return `Development delivery mode is active (${summary}). Real provider credentials are not configured yet, so no actual Gmail/SMS message will arrive.`;
+    }
+
+    if (diagnostics.some((diagnostic) => diagnostic.fallbackUsed)) {
+      return `OTP delivery used fallback providers (${summary}). Check the backend logs if the message does not arrive.`;
+    }
+
+    return '';
+  }, [pendingSession.deliveryDiagnostics]);
+
   const handleVerify = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setErrorMessage('');
@@ -137,8 +159,12 @@ export function VerifyOtpPage({
 
       onVerified(payload as AuthenticatedResponse);
       toast.success('OTP verified successfully');
-    } catch {
-      setErrorMessage('Unable to verify the OTP right now.');
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Unable to verify the OTP right now.'
+      );
     } finally {
       setIsVerifying(false);
     }
@@ -188,8 +214,12 @@ export function VerifyOtpPage({
       onSessionUpdated(payload as OtpChallengeResponse);
       setOtp('');
       toast.success('A fresh OTP has been sent');
-    } catch {
-      setErrorMessage('Unable to resend the OTP right now.');
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Unable to resend the OTP right now.'
+      );
     } finally {
       setIsResending(false);
     }
@@ -232,6 +262,12 @@ export function VerifyOtpPage({
               </div>
             ))}
           </div>
+
+          {deliveryDiagnosticMessage && (
+            <div className="mb-6 rounded-2xl border border-[#FFC92C]/30 bg-[#FFC92C]/10 px-4 py-3 text-sm text-[#FFE7A3]">
+              {deliveryDiagnosticMessage}
+            </div>
+          )}
 
           <div className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl border border-white/10 bg-[#0B0114]/50 px-4 py-3 text-sm text-[#94A3B8]">
             <div className="inline-flex items-center gap-2">

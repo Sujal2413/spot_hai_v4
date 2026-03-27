@@ -1,5 +1,7 @@
+import './loadEnv.js';
 import express from 'express';
 import authRoutes from './routes/auth.routes.js';
+import { getAccountStats } from './lib/accountStore.js';
 import { getAuthStats } from './lib/otpStore.js';
 
 const HOST = process.env.HOST || '127.0.0.1';
@@ -16,7 +18,10 @@ app.get('/health', (_req, res) => {
     port: PORT,
     timestamp: Date.now(),
     uptime: process.uptime(),
-    auth: getAuthStats()
+    auth: {
+      ...getAuthStats(),
+      ...getAccountStats()
+    }
   });
 });
 

@@ -106,8 +106,12 @@ export function SignupPage({ navigate, onOtpChallenge }: SignupPageProps) {
       if (response.ok) {
         toast.success('OTP sent to both your email and mobile number');
       }
-    } catch {
-      toast.error('Unable to start OTP verification right now.');
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : 'Unable to start OTP verification right now.'
+      );
     } finally {
       setIsLoading(false);
     }
@@ -206,7 +210,7 @@ export function SignupPage({ navigate, onOtpChallenge }: SignupPageProps) {
                     Sending OTP...
                   </span>
                 ) : (
-                  'Create Account & Send OTP'
+                  'Create account & Send OTP'
                 )}
               </Button>
             </div>

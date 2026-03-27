@@ -63,9 +63,20 @@ export function apiFetch(path: string, options: RequestInit = {}) {
     headers.set('Authorization', `Bearer ${accessToken}`);
   }
 
-  return fetch(buildApiUrl(path), {
+  const requestUrl = buildApiUrl(path);
+
+  return fetch(requestUrl, {
     credentials: 'include',
     ...options,
     headers
+  }).catch((error) => {
+    const message =
+      API_BASE === `http://${LOCAL_GATEWAY_HOST}:${GATEWAY_PORT}`
+        ? 'Unable to reach the SpotHai gateway at http://127.0.0.1:3000. Start the gateway, user-service, and notification-service, then try again.'
+        : `Unable to reach the API at ${requestUrl}.`;
+
+    const wrappedError = new Error(message);
+    (wrappedError as Error & { cause?: unknown }).cause = error;
+    throw wrappedError;
   });
 }

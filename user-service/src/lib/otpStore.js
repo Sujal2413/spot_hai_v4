@@ -74,7 +74,8 @@ export function createOtpSession({
   purpose,
   role,
   profile,
-  challenge
+  challenge,
+  accountDraft = null
 }) {
   cleanupOtpSessions();
   const contactKeys = buildContactKeys(profile);
@@ -112,6 +113,7 @@ export function createOtpSession({
     purpose,
     role,
     profile,
+    accountDraft,
     otpHash: challenge.otpHash,
     salt: challenge.salt,
     createdAt: challenge.createdAt,
